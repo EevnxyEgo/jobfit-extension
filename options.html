@@ -36,6 +36,25 @@
     <div id="profilePreview"></div>
   </section>
 
+  <section>
+    <h2>Your details (for autofill)</h2>
+    <p class="muted">
+      Used by the "Autofill this form" button in the Apply tab to fill standard application fields on
+      any site. Stored only in your browser. Leave anything blank to skip it.
+    </p>
+    <div class="grid">
+      <label>Full name<input type="text" id="fullName" autocomplete="off" /></label>
+      <label>Email<input type="email" id="email" autocomplete="off" /></label>
+      <label>Phone<input type="tel" id="phone" autocomplete="off" /></label>
+      <label>Location (city, state)<input type="text" id="location" autocomplete="off" /></label>
+      <label>LinkedIn URL<input type="url" id="linkedin" placeholder="https://linkedin.com/in/…" autocomplete="off" /></label>
+      <label>GitHub URL<input type="url" id="github" placeholder="https://github.com/…" autocomplete="off" /></label>
+      <label>Website / portfolio<input type="url" id="website" placeholder="https://…" autocomplete="off" /></label>
+    </div>
+    <button id="saveDetails">Save details</button>
+    <span id="detailsStatus" class="muted"></span>
+  </section>
+
   <script src="options.js"></script>
 </body>
 </html>

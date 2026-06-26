@@ -61,3 +61,14 @@ label {
 }
 
 a { color: var(--accent); }
+
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 16px;
+  margin: 8px 0;
+}
+.grid label { margin-top: 6px; }
+@media (max-width: 460px) {
+  .grid { grid-template-columns: 1fr; }
+}

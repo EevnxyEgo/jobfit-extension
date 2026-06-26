@@ -9,6 +9,7 @@ const $tabs = document.querySelectorAll(".tab");
 let activeTab = null;
 let pageData = null; // { isJobPage, jobText, jobUrl, jobTitle } or null
 let hasProfile = false;
+let autofillDetails = null; // { fullName, email, ... } or null
 
 function escapeHtml(str = "") {
   const div = document.createElement("div");
@@ -117,32 +118,146 @@ async function runAnalysis() {
 // --- Apply tab ----------------------------------------------------------
 
 function renderApplyPanel() {
+  const sections = [];
+
+  // Autofill works on any page (uses activeTab), so it's always offered if
+  // the user has saved details — independent of the job-posting features.
+  const hasDetails = autofillDetails && Object.keys(autofillDetails).length > 0;
+  if (hasDetails) {
+    sections.push(`
+      <h3>Autofill application form</h3>
+      <p class="muted small">Fills standard fields (name, email, phone, links) on the page you're on. Review before submitting.</p>
+      <button id="autofillBtn">Autofill this form</button>
+      <div id="autofillStatus" class="muted small"></div>
+    `);
+  } else {
+    sections.push(`
+      <h3>Autofill application form</h3>
+      <p class="muted small">Add your contact details in Settings to enable one-click autofill on any application page.</p>
+    `);
+  }
+
+  // Cover letter + Q&A need both a resume and the current posting's text.
   if (!hasProfile) {
-    setApply(`<p class="muted">Add your resume in Settings to generate tailored application text.</p>`);
-    return;
-  }
-  if (!pageData?.isJobPage || !pageData?.jobText) {
-    setApply(
-      `<p class="muted">Open a job posting on LinkedIn, Indeed, or Glassdoor, then come back here to write a tailored cover letter or answer an application question.</p>`
+    sections.push(`<p class="muted small">Add your resume in Settings to generate cover letters and answers.</p>`);
+  } else if (!pageData?.isJobPage || !pageData?.jobText) {
+    sections.push(
+      `<p class="muted small">Open a job posting on LinkedIn, Indeed, or Glassdoor to write a tailored cover letter or answer an application question.</p>`
     );
-    return;
+  } else {
+    sections.push(`
+      <h3>Cover letter</h3>
+      <p class="muted small">Tailored to this posting and your resume. Edit before you send it.</p>
+      <button id="genLetter">Generate cover letter</button>
+      <div id="letterOut"></div>
+
+      <h3>Answer a question</h3>
+      <p class="muted small">Paste an application question and get a first-person draft.</p>
+      <textarea id="question" placeholder="e.g. Why do you want to work here?"></textarea>
+      <button id="genAnswer">Draft an answer</button>
+      <div id="answerOut"></div>
+    `);
   }
 
-  setApply(`
-    <h3>Cover letter</h3>
-    <p class="muted small">Tailored to this posting and your resume. Edit before you send it.</p>
-    <button id="genLetter">Generate cover letter</button>
-    <div id="letterOut"></div>
+  setApply(sections.join(""));
 
-    <h3>Answer a question</h3>
-    <p class="muted small">Paste an application question and get a first-person draft.</p>
-    <textarea id="question" placeholder="e.g. Why do you want to work here?"></textarea>
-    <button id="genAnswer">Draft an answer</button>
-    <div id="answerOut"></div>
-  `);
+  document.getElementById("autofillBtn")?.addEventListener("click", autofillForm);
+  document.getElementById("genLetter")?.addEventListener("click", generateCoverLetter);
+  document.getElementById("genAnswer")?.addEventListener("click", answerQuestion);
+}
 
-  document.getElementById("genLetter").addEventListener("click", generateCoverLetter);
-  document.getElementById("genAnswer").addEventListener("click", answerQuestion);
+// Injected into the active tab via chrome.scripting (activeTab grants access
+// on the user's click, so this works on any application site without a broad
+// host permission). Must be fully self-contained — no outer-scope references.
+function autofillInPage(details) {
+  const parts = (details.fullName || "").trim().split(/\s+/).filter(Boolean);
+  const firstName = parts[0] || "";
+  const lastName = parts.length > 1 ? parts.slice(1).join(" ") : "";
+
+  const rules = [
+    { value: firstName, ac: ["given-name"], any: ["first name", "given name", "firstname", "fname"] },
+    { value: lastName, ac: ["family-name"], any: ["last name", "family name", "surname", "lastname", "lname"] },
+    { value: details.fullName, ac: ["name"], any: ["full name", "your name"], nameOnly: true },
+    { value: details.email, ac: ["email"], any: ["email", "e-mail"] },
+    { value: details.phone, ac: ["tel"], any: ["phone", "mobile", "telephone"] },
+    { value: details.location, ac: ["address-level2", "address-line1"], any: ["location", "city", "address", "town"] },
+    { value: details.linkedin, any: ["linkedin"] },
+    { value: details.github, any: ["github"] },
+    { value: details.website, any: ["website", "portfolio", "personal site", "personal website"] },
+  ];
+
+  function fieldText(el) {
+    let label = "";
+    if (el.id) {
+      const l = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+      if (l) label = l.innerText;
+    }
+    const wrap = el.closest("label");
+    if (wrap) label += " " + wrap.innerText;
+    return [el.name, el.id, el.placeholder, el.getAttribute("aria-label"), el.getAttribute("autocomplete"), label]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+  }
+
+  // Set value via the native setter so frameworks (React/Vue) see the change.
+  function setValue(el, value) {
+    const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  const inputs = Array.from(
+    document.querySelectorAll(
+      "input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=submit]):not([type=button]):not([type=password]):not([type=search]), textarea"
+    )
+  ).filter((el) => el.offsetParent !== null && !el.disabled && !el.readOnly);
+
+  let filled = 0;
+  const used = new Set();
+  for (const rule of rules) {
+    if (!rule.value) continue;
+    for (const el of inputs) {
+      if (used.has(el) || (el.value && el.value.trim())) continue;
+      const hay = fieldText(el);
+      const acAttr = (el.getAttribute("autocomplete") || "").toLowerCase();
+      const acMatch = (rule.ac || []).some((a) => acAttr.includes(a));
+      const anyMatch = rule.any.some((s) => hay.includes(s));
+      if (!acMatch && !anyMatch) continue;
+      if (rule.nameOnly && /(user|company|file|event|first|last|given|family|nick)/.test(hay)) continue;
+      if (rule.value === details.website && /(linkedin|github|twitter|facebook)/.test(hay)) continue;
+      setValue(el, rule.value);
+      used.add(el);
+      filled++;
+      break;
+    }
+  }
+  return filled;
+}
+
+async function autofillForm() {
+  const btn = document.getElementById("autofillBtn");
+  const status = document.getElementById("autofillStatus");
+  btn.disabled = true;
+  btn.textContent = "Filling…";
+  status.textContent = "";
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: activeTab.id },
+      func: autofillInPage,
+      args: [autofillDetails || {}],
+    });
+    const count = results?.[0]?.result ?? 0;
+    status.innerHTML = count
+      ? `Filled ${count} field${count === 1 ? "" : "s"}. Review before submitting.`
+      : `No matching fields found on this page.`;
+  } catch {
+    status.innerHTML = `<span class="warn">Can't autofill this page (try an actual application form).</span>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Autofill this form";
+  }
 }
 
 // Output block with an editable textarea + a copy button.
@@ -209,6 +324,7 @@ async function init() {
   const settings = await chrome.runtime.sendMessage({ type: "GET_SETTINGS" });
   $autoDetect.checked = !!settings.data?.autoDetect;
   hasProfile = !!settings.data?.candidateProfile;
+  autofillDetails = settings.data?.autofillDetails || null;
 
   if (!hasProfile) {
     setMatch(`<p class="muted">Add your resume in Settings to get started.</p>`);

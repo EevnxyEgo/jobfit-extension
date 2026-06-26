@@ -6,6 +6,10 @@ const $portfolioNotes = document.getElementById("portfolioNotes");
 const $parseResume = document.getElementById("parseResume");
 const $resumeStatus = document.getElementById("resumeStatus");
 const $profilePreview = document.getElementById("profilePreview");
+const $saveDetails = document.getElementById("saveDetails");
+const $detailsStatus = document.getElementById("detailsStatus");
+
+const DETAIL_KEYS = ["fullName", "email", "phone", "location", "linkedin", "github", "website"];
 
 function fileToBase64(file) {
   return new Promise((resolve, reject) => {
@@ -33,6 +37,11 @@ async function init() {
   if (data?.candidateProfile) {
     renderProfile(data.candidateProfile);
   }
+  const details = data?.autofillDetails || {};
+  DETAIL_KEYS.forEach((key) => {
+    const el = document.getElementById(key);
+    if (el && details[key]) el.value = details[key];
+  });
 }
 
 $saveKey.addEventListener("click", async () => {
@@ -68,6 +77,20 @@ $parseResume.addEventListener("click", async () => {
   } catch (err) {
     $resumeStatus.textContent = `Error: ${err.message}`;
   }
+});
+
+$saveDetails.addEventListener("click", async () => {
+  const details = {};
+  DETAIL_KEYS.forEach((key) => {
+    const value = document.getElementById(key).value.trim();
+    if (value) details[key] = value;
+  });
+  await chrome.runtime.sendMessage({
+    type: "SAVE_SETTINGS",
+    payload: { autofillDetails: details },
+  });
+  $detailsStatus.textContent = "Saved.";
+  setTimeout(() => ($detailsStatus.textContent = ""), 1500);
 });
 
 init();

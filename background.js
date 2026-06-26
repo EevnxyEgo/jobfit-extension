@@ -135,12 +135,14 @@ async function getSettings() {
     "autoDetect",
     "candidateProfile",
     "profileVersion",
+    "autofillDetails",
   ]);
   return {
     apiKey: data.apiKey || null,
     autoDetect: !!data.autoDetect,
     candidateProfile: data.candidateProfile || null,
     profileVersion: data.profileVersion || null,
+    autofillDetails: data.autofillDetails || null,
   };
 }
 
