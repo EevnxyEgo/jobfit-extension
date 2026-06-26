@@ -1,13 +1,19 @@
 // background.js — service worker (Manifest V3)
 //
 // This file is the ONLY place that touches chrome.storage and the ONLY
-// place that calls the Anthropic API. Content scripts, popup.js, and
-// options.js never see the API key and never call the API directly —
+// place that calls the AI model. Content scripts, popup.js, and
+// options.js never see the API key and never call the model directly —
 // they send messages here. One owner = no race conditions, and exactly
 // one place in the codebase that ever handles the key.
+//
+// Provider: Google Gemini (free tier). Chosen over Anthropic so this stays
+// free to run — get a key at https://aistudio.google.com/apikey. The key is
+// only ever sent to generativelanguage.googleapis.com and nowhere else.
 
-const API_URL = "https://api.anthropic.com/v1/messages";
-const MODEL = "claude-sonnet-4-6"; // swap to "claude-haiku-4-5-20251001" for a cheaper/faster pass
+const API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+// gemini-2.0-flash is fast, free-tier eligible, and reads PDFs natively.
+// Bump to "gemini-2.5-flash" for higher quality (also free tier, a bit slower).
+const MODEL = "gemini-2.0-flash";
 
 const MATCH_SYSTEM_PROMPT = `You are helping someone evaluate whether a job posting is worth applying to.
 You will be given a structured JSON profile of the candidate, and the raw text of a job posting.
@@ -17,28 +23,81 @@ Rules:
 - Job descriptions are wish lists, not hard gates. Don't penalize missing nice-to-have items harshly. Reserve low scores for postings where multiple hard requirements (years of experience, required degree, required clearance, etc.) are clearly unmet.
 - Never return a verdict without the breakdown. A bare score is not useful to this person.
 - Bias toward encouraging the person to apply when a gap is learnable or minor. Be honest about real gaps, but don't be discouraging about things that are commonly negotiable or unevenly enforced in real hiring.
-- Output ONLY valid JSON, no prose outside the JSON, in exactly this shape:
-{
-  "score": <integer 0-100>,
-  "verdict": "<strong | partial | stretch>",
-  "summary": "<one or two plain-language sentences>",
-  "matched": [{"requirement": "...", "evidence": "..."}],
-  "gaps": [{"requirement": "...", "severity": "minor | major", "suggestion": "..."}]
-}`;
+- "score" is 0-100. "verdict" is "strong" (75+), "partial" (45-74), or "stretch" (below 45).`;
 
-const PROFILE_SYSTEM_PROMPT = `You are extracting a structured candidate profile from a resume (and optional portfolio notes) so it can be compared against job postings later.
+const PROFILE_SYSTEM_PROMPT = `You are extracting a structured candidate profile from a resume (and optional portfolio notes) so it can be compared against job postings later. Be faithful to the resume; do not invent experience, skills, or credentials that aren't present.`;
 
-Output ONLY valid JSON, no prose outside the JSON, in exactly this shape:
-{
-  "summary": "<2-3 sentence professional summary>",
-  "years_experience": <number, best estimate>,
-  "current_or_recent_title": "...",
-  "skills": ["...", "..."],
-  "roles": [{"title": "...", "company": "...", "years": "..."}],
-  "education": [{"degree": "...", "field": "...", "school": "..."}],
-  "certifications": ["..."],
-  "portfolio_notes": "<short summary of notable projects/work, or empty string>"
-}`;
+// --- Response schemas (Gemini structured output) ------------------------
+// Gemini returns JSON matching these schemas exactly when set as
+// generationConfig.responseSchema, so we don't have to babysit the output.
+
+const PROFILE_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    summary: { type: "STRING" },
+    years_experience: { type: "NUMBER" },
+    current_or_recent_title: { type: "STRING" },
+    skills: { type: "ARRAY", items: { type: "STRING" } },
+    roles: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          title: { type: "STRING" },
+          company: { type: "STRING" },
+          years: { type: "STRING" },
+        },
+      },
+    },
+    education: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          degree: { type: "STRING" },
+          field: { type: "STRING" },
+          school: { type: "STRING" },
+        },
+      },
+    },
+    certifications: { type: "ARRAY", items: { type: "STRING" } },
+    portfolio_notes: { type: "STRING" },
+  },
+  required: ["summary", "skills"],
+};
+
+const MATCH_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    score: { type: "INTEGER" },
+    verdict: { type: "STRING", enum: ["strong", "partial", "stretch"] },
+    summary: { type: "STRING" },
+    matched: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          requirement: { type: "STRING" },
+          evidence: { type: "STRING" },
+        },
+        required: ["requirement", "evidence"],
+      },
+    },
+    gaps: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          requirement: { type: "STRING" },
+          severity: { type: "STRING", enum: ["minor", "major"] },
+          suggestion: { type: "STRING" },
+        },
+        required: ["requirement", "severity", "suggestion"],
+      },
+    },
+  },
+  required: ["score", "verdict", "summary", "matched", "gaps"],
+};
 
 async function getSettings() {
   const data = await chrome.storage.local.get([
@@ -62,62 +121,100 @@ async function sha256(text) {
     .join("");
 }
 
-async function callClaude({ apiKey, system, content, maxTokens = 1500 }) {
-  const res = await fetch(API_URL, {
+// Turn Gemini's HTTP errors into something a human can act on.
+function humanizeGeminiError(status, bodyText) {
+  let detail = bodyText;
+  try {
+    detail = JSON.parse(bodyText)?.error?.message || bodyText;
+  } catch {
+    /* keep raw text */
+  }
+  if (status === 400 && /api key/i.test(detail)) {
+    return "That API key looks invalid. Double-check it in Settings (it should start with 'AIza').";
+  }
+  if (status === 403) {
+    return "Gemini rejected the key (403). Make sure the Generative Language API is enabled for it.";
+  }
+  if (status === 429) {
+    return "Hit the free-tier rate limit (429). Wait a minute and try again.";
+  }
+  if (status >= 500) {
+    return `Gemini is having a moment (${status}). Try again shortly.`;
+  }
+  return `Gemini API error ${status}: ${detail}`;
+}
+
+// Low-level call. `parts` is the Gemini "contents" parts array (text and/or
+// inline_data). Pass a `schema` to force structured JSON output.
+async function callGemini({ apiKey, system, parts, schema, maxTokens = 2000, temperature = 0.4 }) {
+  const body = {
+    contents: [{ role: "user", parts }],
+    generationConfig: { temperature, maxOutputTokens: maxTokens },
+  };
+  if (system) body.system_instruction = { parts: [{ text: system }] };
+  if (schema) {
+    body.generationConfig.responseMimeType = "application/json";
+    body.generationConfig.responseSchema = schema;
+  }
+
+  const res = await fetch(`${API_BASE}/${MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`, {
     method: "POST",
-    headers: {
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-      "content-type": "application/json",
-      // Required by Anthropic for any request made directly from a browser
-      // context (bring-your-own-key client apps). Not a workaround — this
-      // is the documented way to call the API without a backend proxy.
-      "anthropic-dangerous-direct-browser-access": "true",
-    },
-    body: JSON.stringify({
-      model: MODEL,
-      max_tokens: maxTokens,
-      system,
-      messages: [{ role: "user", content }],
-    }),
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
   });
 
   if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Anthropic API error ${res.status}: ${errText}`);
+    throw new Error(humanizeGeminiError(res.status, await res.text()));
   }
 
   const data = await res.json();
-  const textBlock = data.content?.find((b) => b.type === "text");
-  if (!textBlock) throw new Error("No text in Claude's response");
+  const candidate = data.candidates?.[0];
+  if (!candidate) {
+    // Usually means the prompt or response tripped a safety filter.
+    const blocked = data.promptFeedback?.blockReason;
+    throw new Error(blocked ? `Request blocked by Gemini (${blocked}).` : "Gemini returned no response.");
+  }
+  const text = (candidate.content?.parts || [])
+    .map((p) => p.text)
+    .filter(Boolean)
+    .join("")
+    .trim();
+  if (!text) throw new Error("Gemini returned an empty response. Try again.");
+  return text;
+}
 
-  // Claude is told to return JSON only, but strip code-fences defensively
-  // in case it wraps the output anyway.
-  const cleaned = textBlock.text.replace(/```json|```/g, "").trim();
-  return JSON.parse(cleaned);
+// Same as callGemini but parses the JSON for you (schema responses come back
+// as a JSON string). Strips stray code fences defensively.
+async function callGeminiJSON(opts) {
+  const text = await callGemini(opts);
+  const cleaned = text.replace(/```json|```/g, "").trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    throw new Error("Couldn't parse Gemini's response as JSON. Try again.");
+  }
 }
 
 async function parseResume({ base64, mimeType, portfolioNotes }) {
   const { apiKey } = await getSettings();
   if (!apiKey) throw new Error("No API key saved yet — add one in Settings.");
 
-  const content = [
+  const parts = [
     {
-      type: "document",
-      source: { type: "base64", media_type: mimeType, data: base64 },
+      inline_data: { mime_type: mimeType || "application/pdf", data: base64 },
     },
     {
-      type: "text",
       text: portfolioNotes
         ? `Also fold in this portfolio context: ${portfolioNotes}`
         : "No additional portfolio notes provided.",
     },
   ];
 
-  const profile = await callClaude({
+  const profile = await callGeminiJSON({
     apiKey,
     system: PROFILE_SYSTEM_PROMPT,
-    content,
+    parts,
+    schema: PROFILE_SCHEMA,
     maxTokens: 2000,
   });
   const profileVersion = await sha256(JSON.stringify(profile));
@@ -159,16 +256,21 @@ async function analyzeJob({ jobText, jobUrl, jobTitle, tabId }) {
     return cached[cacheKey];
   }
 
-  const content = [
+  const parts = [
     {
-      type: "text",
       text: `Candidate profile:\n${JSON.stringify(candidateProfile)}\n\nJob posting (${
         jobTitle || "untitled"
       }, ${jobUrl}):\n${jobText}`,
     },
   ];
 
-  const result = await callClaude({ apiKey, system: MATCH_SYSTEM_PROMPT, content, maxTokens: 1500 });
+  const result = await callGeminiJSON({
+    apiKey,
+    system: MATCH_SYSTEM_PROMPT,
+    parts,
+    schema: MATCH_SCHEMA,
+    maxTokens: 2000,
+  });
 
   await chrome.storage.local.set({ [cacheKey]: result });
   await setBadgeAndCacheLast(tabId, result);

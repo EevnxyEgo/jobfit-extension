@@ -1,14 +1,14 @@
 {
   "manifest_version": 3,
   "name": "JobFit (personal build)",
-  "version": "0.1.0",
-  "description": "Shows how well your resume matches the job posting you're looking at.",
+  "version": "0.2.0",
+  "description": "Shows how well your resume matches the job posting you're looking at — free, using your own Gemini API key.",
   "permissions": ["storage", "activeTab", "scripting"],
   "host_permissions": [
     "https://www.linkedin.com/*",
     "https://www.indeed.com/*",
     "https://www.glassdoor.com/*",
-    "https://api.anthropic.com/*"
+    "https://generativelanguage.googleapis.com/*"
   ],
   "background": {
     "service_worker": "background.js"
