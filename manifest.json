@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JobFit (personal build)",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Shows how well your resume matches the job posting you're looking at — free, using your own Gemini API key.",
   "icons": {
     "16": "icons/16.png",

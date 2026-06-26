@@ -11,9 +11,10 @@
 // only ever sent to generativelanguage.googleapis.com and nowhere else.
 
 const API_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
-// gemini-2.0-flash is fast, free-tier eligible, and reads PDFs natively.
-// Bump to "gemini-2.5-flash" for higher quality (also free tier, a bit slower).
-const MODEL = "gemini-2.0-flash";
+// Default model — fast, free-tier eligible, reads PDFs natively. The user can
+// pick a different one in Settings (some accounts have more free quota on the
+// -lite models), which is stored as `model` and read in callGemini().
+const DEFAULT_MODEL = "gemini-2.0-flash";
 
 const MATCH_SYSTEM_PROMPT = `You are helping someone evaluate whether a job posting is worth applying to.
 You will be given a structured JSON profile of the candidate, and the raw text of a job posting.
@@ -136,6 +137,7 @@ async function getSettings() {
     "candidateProfile",
     "profileVersion",
     "autofillDetails",
+    "model",
   ]);
   return {
     apiKey: data.apiKey || null,
@@ -143,8 +145,11 @@ async function getSettings() {
     candidateProfile: data.candidateProfile || null,
     profileVersion: data.profileVersion || null,
     autofillDetails: data.autofillDetails || null,
+    model: data.model || DEFAULT_MODEL,
   };
 }
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function sha256(text) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -153,22 +158,67 @@ async function sha256(text) {
     .join("");
 }
 
-// Turn Gemini's HTTP errors into something a human can act on.
-function humanizeGeminiError(status, bodyText) {
-  let detail = bodyText;
-  try {
-    detail = JSON.parse(bodyText)?.error?.message || bodyText;
-  } catch {
-    /* keep raw text */
+// Pull the useful bits out of Gemini's structured 429 body: the suggested
+// retry delay, whether it's a per-minute vs per-day limit, and whether the
+// free-tier quota is simply 0 (key/project has no free access — retrying or a
+// new key of the same kind won't help).
+function summarizeQuota(errObj) {
+  const details = errObj?.error?.details || [];
+  let retrySec = null;
+  let perMinute = false;
+  let perDay = false;
+  for (const d of details) {
+    const type = d["@type"] || "";
+    if (type.includes("RetryInfo") && d.retryDelay) {
+      const m = /([\d.]+)s/.exec(d.retryDelay);
+      if (m) retrySec = Math.ceil(parseFloat(m[1]));
+    }
+    if (type.includes("QuotaFailure")) {
+      for (const v of d.violations || []) {
+        const id = `${v.quotaId || ""} ${v.quotaMetric || ""}`.toLowerCase();
+        if (/minute|per_?min|\brpm\b/.test(id)) perMinute = true;
+        if (/per_?day|\brpd\b|free.?tier/.test(id)) perDay = true;
+      }
+    }
   }
-  if (status === 400 && /api key/i.test(detail)) {
-    return "That API key looks invalid. Double-check it in Settings (it should start with 'AIza').";
+  const msg = (errObj?.error?.message || "").toLowerCase();
+  const zeroLimit = /limit:\s*0|free.?quota|enable billing|billing account|doesn'?t have/.test(msg);
+  return { retrySec, perMinute, perDay, zeroLimit };
+}
+
+// Turn Gemini's HTTP errors into something a human can act on. The raw Google
+// message is always appended so the real cause is never hidden.
+function humanizeGeminiError(status, bodyText) {
+  let errObj = null;
+  try {
+    errObj = JSON.parse(bodyText);
+  } catch {
+    /* non-JSON body */
+  }
+  const detail = errObj?.error?.message || bodyText || "(no detail)";
+
+  if (status === 400 && /api.?key.?not.?valid|api key/i.test(detail)) {
+    return "That API key looks invalid. Get one at aistudio.google.com/apikey (it starts with 'AIza').";
   }
   if (status === 403) {
-    return "Gemini rejected the key (403). Make sure the Generative Language API is enabled for it.";
+    return `Gemini rejected the key (403). Make sure it's a Generative Language API key from aistudio.google.com/apikey. Raw: ${detail}`;
   }
   if (status === 429) {
-    return "Hit the free-tier rate limit (429). Wait a minute and try again.";
+    const q = summarizeQuota(errObj);
+    if (q.zeroLimit || q.perDay) {
+      return (
+        "Gemini quota error (429): this key's Google project has no free quota available for this model right now" +
+        (q.perDay ? " (daily free limit reached)" : "") +
+        ". Try, in order: (1) confirm the key is from aistudio.google.com/apikey; (2) in Settings, switch the model (gemini-2.0-flash-lite or gemini-2.5-flash-lite often have free quota); (3) if a brand-new key still fails, enable billing on the key's Google Cloud project — Gemini stays free within the limits. " +
+        `Raw: ${detail}`
+      );
+    }
+    return (
+      "Hit a Gemini rate limit (429)" +
+      (q.retrySec ? `; suggested wait ~${q.retrySec}s` : "") +
+      ". It retried automatically and still failed — wait a bit, or switch the model in Settings. " +
+      `Raw: ${detail}`
+    );
   }
   if (status >= 500) {
     return `Gemini is having a moment (${status}). Try again shortly.`;
@@ -179,6 +229,7 @@ function humanizeGeminiError(status, bodyText) {
 // Low-level call. `parts` is the Gemini "contents" parts array (text and/or
 // inline_data). Pass a `schema` to force structured JSON output.
 async function callGemini({ apiKey, system, parts, schema, maxTokens = 2000, temperature = 0.4 }) {
+  const { model } = await getSettings();
   const body = {
     contents: [{ role: "user", parts }],
     generationConfig: { temperature, maxOutputTokens: maxTokens },
@@ -189,30 +240,58 @@ async function callGemini({ apiKey, system, parts, schema, maxTokens = 2000, tem
     body.generationConfig.responseSchema = schema;
   }
 
-  const res = await fetch(`${API_BASE}/${MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  const url = `${API_BASE}/${model}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const MAX_ATTEMPTS = 3;
+  let lastStatus = 0;
+  let lastErrText = "";
 
-  if (!res.ok) {
-    throw new Error(humanizeGeminiError(res.status, await res.text()));
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      const candidate = data.candidates?.[0];
+      if (!candidate) {
+        // Usually means the prompt or response tripped a safety filter.
+        const blocked = data.promptFeedback?.blockReason;
+        throw new Error(blocked ? `Request blocked by Gemini (${blocked}).` : "Gemini returned no response.");
+      }
+      const text = (candidate.content?.parts || [])
+        .map((p) => p.text)
+        .filter(Boolean)
+        .join("")
+        .trim();
+      if (!text) throw new Error("Gemini returned an empty response. Try again.");
+      return text;
+    }
+
+    lastStatus = res.status;
+    lastErrText = await res.text();
+
+    // Retry transient failures (rate limits, 5xx) with backoff. A 429 caused
+    // by an exhausted daily/zero free quota won't clear by retrying, so bail
+    // early and let humanizeGeminiError explain it.
+    const transient = res.status === 429 || res.status >= 500;
+    if (!transient || attempt === MAX_ATTEMPTS) break;
+
+    let errObj = null;
+    try {
+      errObj = JSON.parse(lastErrText);
+    } catch {
+      /* non-JSON */
+    }
+    const q = summarizeQuota(errObj);
+    if (res.status === 429 && (q.zeroLimit || q.perDay)) break;
+
+    const waitMs = Math.min((q.retrySec || 2 ** attempt) * 1000, 12000);
+    await sleep(waitMs);
   }
 
-  const data = await res.json();
-  const candidate = data.candidates?.[0];
-  if (!candidate) {
-    // Usually means the prompt or response tripped a safety filter.
-    const blocked = data.promptFeedback?.blockReason;
-    throw new Error(blocked ? `Request blocked by Gemini (${blocked}).` : "Gemini returned no response.");
-  }
-  const text = (candidate.content?.parts || [])
-    .map((p) => p.text)
-    .filter(Boolean)
-    .join("")
-    .trim();
-  if (!text) throw new Error("Gemini returned an empty response. Try again.");
-  return text;
+  throw new Error(humanizeGeminiError(lastStatus, lastErrText));
 }
 
 // Same as callGemini but parses the JSON for you (schema responses come back

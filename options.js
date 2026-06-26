@@ -1,6 +1,7 @@
 const $apiKey = document.getElementById("apiKey");
 const $saveKey = document.getElementById("saveKey");
 const $keyStatus = document.getElementById("keyStatus");
+const $model = document.getElementById("model");
 const $resumeFile = document.getElementById("resumeFile");
 const $portfolioNotes = document.getElementById("portfolioNotes");
 const $parseResume = document.getElementById("parseResume");
@@ -37,12 +38,21 @@ async function init() {
   if (data?.candidateProfile) {
     renderProfile(data.candidateProfile);
   }
+  if (data?.model) {
+    $model.value = data.model;
+  }
   const details = data?.autofillDetails || {};
   DETAIL_KEYS.forEach((key) => {
     const el = document.getElementById(key);
     if (el && details[key]) el.value = details[key];
   });
 }
+
+$model.addEventListener("change", async () => {
+  await chrome.runtime.sendMessage({ type: "SAVE_SETTINGS", payload: { model: $model.value } });
+  $keyStatus.textContent = `Model set to ${$model.value}.`;
+  setTimeout(() => ($keyStatus.textContent = ""), 2000);
+});
 
 $saveKey.addEventListener("click", async () => {
   if (!$apiKey.value.trim()) return;
