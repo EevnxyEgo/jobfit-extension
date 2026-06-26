@@ -13,8 +13,18 @@
     </label>
   </header>
 
-  <main id="content">
-    <p class="muted">Loading…</p>
+  <nav class="tabs">
+    <button class="tab active" data-tab="match">Match</button>
+    <button class="tab" data-tab="apply">Apply</button>
+  </nav>
+
+  <main>
+    <section id="panel-match" class="panel">
+      <div id="content"><p class="muted">Loading…</p></div>
+    </section>
+    <section id="panel-apply" class="panel hidden">
+      <div id="apply"><p class="muted">Loading…</p></div>
+    </section>
   </main>
 
   <footer class="bar">

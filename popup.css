@@ -44,12 +44,37 @@ footer.bar {
   cursor: pointer;
 }
 
+.tabs {
+  display: flex;
+  border-bottom: 1px solid var(--border);
+}
+.tab {
+  flex: 1;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 9px 0;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+  width: auto;
+}
+.tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 500;
+}
+
 main {
   padding: 14px;
   min-height: 80px;
 }
 
+.panel.hidden { display: none; }
+
 .muted { color: var(--muted); }
+.muted.small { font-size: 11.5px; margin: 2px 0 8px; }
 .warn { color: var(--warn); }
 
 button {
@@ -131,3 +156,21 @@ h3 {
 .flag > span:last-child { display: flex; flex-direction: column; gap: 2px; }
 .flag-green .flag-dot { color: var(--accent); }
 .flag-red .flag-dot { color: var(--warn); }
+
+/* Apply tab */
+#panel-apply h3:first-child { margin-top: 0; }
+textarea {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 12.5px;
+  background: white;
+  color: var(--text);
+  resize: vertical;
+  margin-bottom: 8px;
+}
+#question { min-height: 48px; }
+textarea.output { min-height: 150px; line-height: 1.45; margin-top: 8px; }
+.copyBtn { margin-top: 0; }

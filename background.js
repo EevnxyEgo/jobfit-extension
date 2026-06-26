@@ -28,6 +28,23 @@ Rules:
 
 const PROFILE_SYSTEM_PROMPT = `You are extracting a structured candidate profile from a resume (and optional portfolio notes) so it can be compared against job postings later. Be faithful to the resume; do not invent experience, skills, or credentials that aren't present.`;
 
+const COVER_LETTER_SYSTEM_PROMPT = `You write a short, specific cover letter / application note for a job seeker, in their own first-person voice, ready to paste into an application.
+
+Rules:
+- Use ONLY real experience, skills, and projects from the candidate profile. Never invent employers, titles, metrics, or credentials.
+- Be concrete: connect a couple of the candidate's actual strengths to specific things this posting asks for. No generic filler ("I am a hard worker who is passionate about...").
+- Keep it tight: 150-220 words, 3 short paragraphs. Warm and direct, not stiff or grandiose. No buzzword salad.
+- Do not invent a hiring manager's name or company details that aren't in the posting. Open with "Dear Hiring Team," if no name is available. Don't leave [bracketed placeholders] except, at most, the candidate's own name as a sign-off if it's unknown.
+- Output ONLY the letter text. No preamble, no explanation, no markdown headers.`;
+
+const ANSWER_SYSTEM_PROMPT = `You help a job seeker answer a specific application question, in their own first-person voice, ready to paste into the form.
+
+Rules:
+- Ground the answer in the candidate's real background and, where relevant, the specific job/company in the posting. Never fabricate experience or facts.
+- Be specific and honest. If the question asks about something the candidate hasn't done, lean on the closest real, transferable experience rather than making something up.
+- Match the scope to the question: a couple of sentences for a short prompt, a short paragraph for an open-ended one. No rambling.
+- Output ONLY the answer text. No preamble, no restating the question, no markdown.`;
+
 // --- Response schemas (Gemini structured output) ------------------------
 // Gemini returns JSON matching these schemas exactly when set as
 // generationConfig.responseSchema, so we don't have to babysit the output.
@@ -314,6 +331,50 @@ async function analyzeJob({ jobText, jobUrl, jobTitle, tabId }) {
   return result;
 }
 
+async function generateCoverLetter({ jobText, jobTitle, jobUrl }) {
+  const { apiKey, candidateProfile } = await getSettings();
+  if (!apiKey) throw new Error("No API key saved yet — add one in Settings.");
+  if (!candidateProfile) throw new Error("No resume parsed yet — add one in Settings.");
+  if (!jobText) throw new Error("No job posting text to work from.");
+
+  const parts = [
+    {
+      text: `Candidate profile:\n${JSON.stringify(candidateProfile)}\n\nJob posting (${
+        jobTitle || "untitled"
+      }, ${jobUrl || ""}):\n${jobText}`,
+    },
+  ];
+  return callGemini({
+    apiKey,
+    system: COVER_LETTER_SYSTEM_PROMPT,
+    parts,
+    maxTokens: 1200,
+    temperature: 0.6,
+  });
+}
+
+async function answerQuestion({ jobText, jobTitle, question }) {
+  const { apiKey, candidateProfile } = await getSettings();
+  if (!apiKey) throw new Error("No API key saved yet — add one in Settings.");
+  if (!candidateProfile) throw new Error("No resume parsed yet — add one in Settings.");
+  if (!question || !question.trim()) throw new Error("Type the application question first.");
+
+  const parts = [
+    {
+      text: `Candidate profile:\n${JSON.stringify(candidateProfile)}\n\nJob posting (${
+        jobTitle || "untitled"
+      }):\n${jobText || "(not available)"}\n\nApplication question to answer:\n${question.trim()}`,
+    },
+  ];
+  return callGemini({
+    apiKey,
+    system: ANSWER_SYSTEM_PROMPT,
+    parts,
+    maxTokens: 800,
+    temperature: 0.6,
+  });
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
     try {
@@ -352,6 +413,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         case "CLEAR_HISTORY": {
           await chrome.storage.local.set({ [HISTORY_KEY]: [] });
           sendResponse({ ok: true });
+          break;
+        }
+        case "GENERATE_COVER_LETTER": {
+          const text = await generateCoverLetter(message.payload);
+          sendResponse({ ok: true, data: text });
+          break;
+        }
+        case "ANSWER_QUESTION": {
+          const text = await answerQuestion(message.payload);
+          sendResponse({ ok: true, data: text });
           break;
         }
         default:
