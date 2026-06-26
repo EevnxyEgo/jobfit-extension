@@ -90,6 +90,95 @@ async function maybeAutoAnalyze() {
   });
 }
 
+// --- Manual "pick the job text" fallback --------------------------------
+// When a site changes its markup, the selectors above go stale and the
+// generic fallback can grab the wrong block. Rather than silently scoring
+// garbage, the popup can put the page into pick mode: the user clicks the
+// element that actually holds the job description, and we analyze that.
+
+let picking = false;
+let hoverEl = null;
+let highlightBox = null;
+
+function showToast(msg, ms = 3500) {
+  const t = document.createElement("div");
+  t.textContent = msg;
+  t.style.cssText =
+    "position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;" +
+    "background:#1f1e1b;color:#faf9f6;padding:10px 16px;border-radius:8px;font:13px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;" +
+    "box-shadow:0 4px 16px rgba(0,0,0,.25);max-width:80vw;text-align:center;";
+  document.documentElement.appendChild(t);
+  setTimeout(() => t.remove(), ms);
+  return t;
+}
+
+function onPickMove(e) {
+  hoverEl = e.target;
+  const r = hoverEl.getBoundingClientRect();
+  Object.assign(highlightBox.style, {
+    top: `${r.top}px`,
+    left: `${r.left}px`,
+    width: `${r.width}px`,
+    height: `${r.height}px`,
+  });
+}
+
+async function onPickClick(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  const el = hoverEl || e.target;
+  const text = (el.innerText || "").trim();
+  stopPick();
+  if (text.length < 60) {
+    showToast("That selection looks too short — try clicking a larger block.");
+    return;
+  }
+  const toast = showToast("JobFit: analyzing your selection…", 60000);
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: "ANALYZE_JOB",
+      payload: { jobText: text, jobUrl: location.href, jobTitle: extractJobTitle() },
+    });
+    toast.remove();
+    if (res?.ok) showToast(`JobFit: ${res.data.score}/100 — open the extension for details.`);
+    else showToast(`JobFit: ${res?.error || "couldn't analyze that."}`, 5000);
+  } catch (err) {
+    toast.remove();
+    showToast(`JobFit: ${err.message}`, 5000);
+  }
+}
+
+function onPickKey(e) {
+  if (e.key === "Escape") {
+    stopPick();
+    showToast("JobFit: selection cancelled.");
+  }
+}
+
+function startPick() {
+  if (picking) return;
+  picking = true;
+  highlightBox = document.createElement("div");
+  highlightBox.style.cssText =
+    "position:fixed;z-index:2147483646;pointer-events:none;border:2px solid #0f6e56;" +
+    "background:rgba(15,110,86,.12);border-radius:4px;transition:all .04s ease;";
+  document.documentElement.appendChild(highlightBox);
+  document.addEventListener("mousemove", onPickMove, true);
+  document.addEventListener("click", onPickClick, true);
+  document.addEventListener("keydown", onPickKey, true);
+  showToast("JobFit: click the job description. Press Esc to cancel.", 4000);
+}
+
+function stopPick() {
+  picking = false;
+  document.removeEventListener("mousemove", onPickMove, true);
+  document.removeEventListener("click", onPickClick, true);
+  document.removeEventListener("keydown", onPickKey, true);
+  highlightBox?.remove();
+  highlightBox = null;
+  hoverEl = null;
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "GET_PAGE_TEXT") {
     sendResponse({
@@ -101,6 +190,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         jobTitle: extractJobTitle(),
       },
     });
+  } else if (message.type === "START_PICK") {
+    startPick();
+    sendResponse({ ok: true });
   }
 });
 

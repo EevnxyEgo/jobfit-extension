@@ -17,6 +17,17 @@ function escapeHtml(str = "") {
   return div.innerHTML;
 }
 
+// A "pick the job text yourself" link, only useful when the content script
+// is present on the page (i.e. pageData resolved).
+const PICK_LINK = `<button class="link pick" id="pickBtn">Wrong text? Pick the job description manually</button>`;
+
+function wirePick() {
+  document.getElementById("pickBtn")?.addEventListener("click", () => {
+    chrome.tabs.sendMessage(activeTab.id, { type: "START_PICK" });
+    window.close(); // picking happens on the page; the popup would close anyway
+  });
+}
+
 function setMatch(html) {
   $matchContent.innerHTML = html;
 }
@@ -85,8 +96,10 @@ function renderResult(result) {
     ${gaps ? `<h3>Gaps to consider</h3><ul class="list">${gaps}</ul>` : ""}
     ${flags ? `<h3>About this posting</h3><ul class="list flags">${flags}</ul>` : ""}
     <button id="reanalyze" class="secondary">Re-analyze</button>
+    ${PICK_LINK}
   `);
   document.getElementById("reanalyze")?.addEventListener("click", runAnalysis);
+  wirePick();
 }
 
 async function runAnalysis() {
@@ -95,7 +108,8 @@ async function runAnalysis() {
     const page = await chrome.tabs.sendMessage(activeTab.id, { type: "GET_PAGE_TEXT" });
     pageData = page?.data || pageData;
     if (!page?.data?.isJobPage) {
-      setMatch(`<p class="muted">This doesn't look like a job posting page yet.</p>`);
+      setMatch(`<p class="muted">This doesn't look like a job posting page yet.</p>${PICK_LINK}`);
+      wirePick();
       return;
     }
     setMatch(`<p class="muted">Comparing against your resume…</p>`);
@@ -345,7 +359,8 @@ async function init() {
     return;
   }
   if (!pageData.isJobPage) {
-    setMatch(`<p class="muted">This doesn't look like a job posting yet.</p>`);
+    setMatch(`<p class="muted">This doesn't look like a job posting yet.</p>${PICK_LINK}`);
+    wirePick();
     return;
   }
 
@@ -357,8 +372,9 @@ async function init() {
   if (last?.data) {
     renderResult(last.data);
   } else {
-    setMatch(`<button id="analyzeBtn">Analyze this job</button>`);
+    setMatch(`<button id="analyzeBtn">Analyze this job</button>${PICK_LINK}`);
     document.getElementById("analyzeBtn").addEventListener("click", runAnalysis);
+    wirePick();
   }
 }
 

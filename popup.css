@@ -102,6 +102,13 @@ button.link {
   text-decoration: underline;
 }
 
+button.link.pick {
+  display: block;
+  margin-top: 12px;
+  font-size: 12px;
+  text-align: left;
+}
+
 .score-row {
   display: flex;
   align-items: center;
