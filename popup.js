@@ -1,6 +1,7 @@
 const $content = document.getElementById("content");
 const $autoDetect = document.getElementById("autoDetect");
 const $settingsBtn = document.getElementById("settingsBtn");
+const $historyBtn = document.getElementById("historyBtn");
 
 let activeTab = null;
 
@@ -135,5 +136,9 @@ $autoDetect.addEventListener("change", () => {
 });
 
 $settingsBtn.addEventListener("click", () => chrome.runtime.openOptionsPage());
+
+$historyBtn.addEventListener("click", () =>
+  chrome.tabs.create({ url: chrome.runtime.getURL("history.html") })
+);
 
 init();

@@ -236,6 +236,28 @@ async function parseResume({ base64, mimeType, portfolioNotes }) {
   return profile;
 }
 
+const HISTORY_KEY = "jobHistory";
+const HISTORY_CAP = 200;
+
+// Keep a capped, de-duplicated log of jobs the user has analyzed so they can
+// review "what have I looked at" sorted by score, instead of relying on a
+// popup per posting. De-dupe by URL: re-analyzing a posting updates its entry
+// and moves it to the top rather than adding a duplicate.
+async function recordHistory({ jobUrl, jobTitle, result }) {
+  if (!jobUrl) return;
+  const data = await chrome.storage.local.get(HISTORY_KEY);
+  const history = (data[HISTORY_KEY] || []).filter((e) => e.url !== jobUrl);
+  history.unshift({
+    url: jobUrl,
+    title: jobTitle || "Untitled posting",
+    score: result.score,
+    verdict: result.verdict,
+    summary: result.summary,
+    ts: Date.now(),
+  });
+  await chrome.storage.local.set({ [HISTORY_KEY]: history.slice(0, HISTORY_CAP) });
+}
+
 async function setBadgeAndCacheLast(tabId, result) {
   if (tabId == null) return;
   await chrome.action.setBadgeText({ tabId, text: `${result.score}` });
@@ -266,6 +288,7 @@ async function analyzeJob({ jobText, jobUrl, jobTitle, tabId }) {
   const cached = await chrome.storage.local.get(cacheKey);
   if (cached[cacheKey]) {
     await setBadgeAndCacheLast(tabId, cached[cacheKey]);
+    await recordHistory({ jobUrl, jobTitle, result: cached[cacheKey] });
     return cached[cacheKey];
   }
 
@@ -287,6 +310,7 @@ async function analyzeJob({ jobText, jobUrl, jobTitle, tabId }) {
 
   await chrome.storage.local.set({ [cacheKey]: result });
   await setBadgeAndCacheLast(tabId, result);
+  await recordHistory({ jobUrl, jobTitle, result });
   return result;
 }
 
@@ -318,6 +342,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           const sessionData = await chrome.storage.session.get("lastResultByTab");
           const byTab = sessionData.lastResultByTab || {};
           sendResponse({ ok: true, data: byTab[message.payload.tabId] || null });
+          break;
+        }
+        case "GET_HISTORY": {
+          const data = await chrome.storage.local.get(HISTORY_KEY);
+          sendResponse({ ok: true, data: data[HISTORY_KEY] || [] });
+          break;
+        }
+        case "CLEAR_HISTORY": {
+          await chrome.storage.local.set({ [HISTORY_KEY]: [] });
+          sendResponse({ ok: true });
           break;
         }
         default:

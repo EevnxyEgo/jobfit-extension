@@ -33,6 +33,22 @@ function isLikelyJobPage() {
   );
 }
 
+// document.title on job boards is noisy ("(13) Software Engineer | Acme |
+// LinkedIn"). Prefer a clean on-page heading, then og:title, then a tidied
+// document.title — this is what shows up in the history view.
+function extractJobTitle() {
+  const h1 = document.querySelector("h1");
+  if (h1 && h1.innerText.trim().length > 2 && h1.innerText.trim().length < 140) {
+    return h1.innerText.trim();
+  }
+  const og = document.querySelector('meta[property="og:title"]')?.content;
+  if (og && og.trim()) return og.trim();
+  return document.title
+    .replace(/^\(\d+\)\s*/, "") // strip "(13) " unread-count prefix
+    .replace(/\s*[|\-–]\s*(LinkedIn|Indeed|Glassdoor).*$/i, "")
+    .trim();
+}
+
 function extractJobText() {
   const host = location.hostname;
   const site = SITE_SELECTORS.find((s) => host.includes(s.hostIncludes));
@@ -70,7 +86,7 @@ async function maybeAutoAnalyze() {
 
   chrome.runtime.sendMessage({
     type: "ANALYZE_JOB",
-    payload: { jobText: extractJobText(), jobUrl: location.href, jobTitle: document.title },
+    payload: { jobText: extractJobText(), jobUrl: location.href, jobTitle: extractJobTitle() },
   });
 }
 
@@ -82,7 +98,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         isJobPage: isLikelyJobPage(),
         jobText: extractJobText(),
         jobUrl: location.href,
-        jobTitle: document.title,
+        jobTitle: extractJobTitle(),
       },
     });
   }
