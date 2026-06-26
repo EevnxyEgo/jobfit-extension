@@ -1,0 +1,122 @@
+:root {
+  --bg: #faf9f6;
+  --text: #1f1e1b;
+  --muted: #6b6a63;
+  --border: #e4e1d8;
+  --accent: #0f6e56;
+  --accent-bg: #e1f5ee;
+  --warn: #854f0b;
+  --warn-bg: #faeeda;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  width: 320px;
+  font-family: -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+footer.bar {
+  border-bottom: none;
+  border-top: 1px solid var(--border);
+}
+
+.brand { font-weight: 500; font-size: 14px; }
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+main {
+  padding: 14px;
+  min-height: 80px;
+}
+
+.muted { color: var(--muted); }
+.warn { color: var(--warn); }
+
+button {
+  background: var(--accent);
+  color: white;
+  border: none;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  width: 100%;
+}
+
+button.secondary {
+  background: var(--border);
+  color: var(--text);
+  margin-top: 10px;
+}
+
+button.link {
+  background: none;
+  color: var(--muted);
+  width: auto;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.score-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.score-circle {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--accent-bg);
+  color: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 500;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.verdict { font-weight: 500; }
+
+h3 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--muted);
+  margin: 14px 0 6px;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.list li { display: flex; flex-direction: column; gap: 2px; }
+.list strong { font-size: 13px; }
+.list span { font-size: 12px; }

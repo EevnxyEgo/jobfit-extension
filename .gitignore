@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+build/
+*.zip
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+
+# Logs
+*.log
+npm-debug.log*
+
+# Local secrets — never commit a real API key.
+# (JobFit stores keys in chrome.storage.local, not on disk, but just in case.)
+.env
+.env.local
+secrets.json

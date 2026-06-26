@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <h1>JobFit settings</h1>
+
+  <section>
+    <h2>Anthropic API key</h2>
+    <p class="muted">
+      Stored locally in your browser only. Get a key at
+      <a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a>.
+      Set a spend limit there — nothing in this extension caps usage for you.
+    </p>
+    <input type="password" id="apiKey" placeholder="sk-ant-..." />
+    <button id="saveKey">Save key</button>
+    <span id="keyStatus" class="muted"></span>
+  </section>
+
+  <section>
+    <h2>Resume</h2>
+    <p class="muted">
+      Upload a PDF. It's parsed once into a structured profile, then reused for every job you check —
+      re-upload here any time your resume changes.
+    </p>
+    <input type="file" id="resumeFile" accept="application/pdf" />
+    <label for="portfolioNotes">Portfolio notes (optional)</label>
+    <textarea
+      id="portfolioNotes"
+      placeholder="Notable projects, a portfolio link, anything your resume doesn't capture"
+    ></textarea>
+    <button id="parseResume">Parse resume</button>
+    <div id="resumeStatus" class="muted"></div>
+    <div id="profilePreview"></div>
+  </section>
+
+  <script src="options.js"></script>
+</body>
+</html>
