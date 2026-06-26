@@ -1,8 +1,13 @@
 {
   "manifest_version": 3,
   "name": "JobFit (personal build)",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Shows how well your resume matches the job posting you're looking at — free, using your own Gemini API key.",
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
   "permissions": ["storage", "activeTab", "scripting"],
   "host_permissions": [
     "https://www.linkedin.com/*",
@@ -15,7 +20,12 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "JobFit"
+    "default_title": "JobFit",
+    "default_icon": {
+      "16": "icons/16.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
   },
   "options_page": "options.html",
   "content_scripts": [
