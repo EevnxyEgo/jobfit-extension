@@ -1,0 +1,6 @@
+# Normalize line endings: keep LF in the repo, let Git handle the working copy.
+* text=auto eol=lf
+
+# Treat these as binary so Git never touches their bytes.
+*.png binary
+*.zip binary
