@@ -37,6 +37,20 @@ function renderResult(result) {
     )
     .join("");
 
+  // Flags describe the POSTING, not the candidate, and never affect the
+  // score — keep them in their own clearly-separated section.
+  const flags = (result.flags || [])
+    .map(
+      (f) =>
+        `<li class="flag flag-${f.type === "red" ? "red" : "green"}">
+           <span class="flag-dot">${f.type === "red" ? "▲" : "●"}</span>
+           <span><strong>${escapeHtml(f.label)}</strong><span class="muted">${escapeHtml(
+          f.detail
+        )}</span></span>
+         </li>`
+    )
+    .join("");
+
   render(`
     <div class="score-row">
       <div class="score-circle">${result.score}</div>
@@ -47,6 +61,7 @@ function renderResult(result) {
     </div>
     ${matched ? `<h3>What matches</h3><ul class="list">${matched}</ul>` : ""}
     ${gaps ? `<h3>Gaps to consider</h3><ul class="list">${gaps}</ul>` : ""}
+    ${flags ? `<h3>About this posting</h3><ul class="list flags">${flags}</ul>` : ""}
     <button id="reanalyze" class="secondary">Re-analyze</button>
   `);
   document.getElementById("reanalyze")?.addEventListener("click", runAnalysis);

@@ -23,7 +23,8 @@ Rules:
 - Job descriptions are wish lists, not hard gates. Don't penalize missing nice-to-have items harshly. Reserve low scores for postings where multiple hard requirements (years of experience, required degree, required clearance, etc.) are clearly unmet.
 - Never return a verdict without the breakdown. A bare score is not useful to this person.
 - Bias toward encouraging the person to apply when a gap is learnable or minor. Be honest about real gaps, but don't be discouraging about things that are commonly negotiable or unevenly enforced in real hiring.
-- "score" is 0-100. "verdict" is "strong" (75+), "partial" (45-74), or "stretch" (below 45).`;
+- "score" is 0-100. "verdict" is "strong" (75+), "partial" (45-74), or "stretch" (below 45).
+- Separately, surface "flags" about the POSTING ITSELF — not about the candidate. A "green" flag is something attractive (clear salary range, remote-friendly, well-scoped role, strong benefits). A "red" flag is a caution sign (no salary range, vague or sprawling scope, "wear many hats"/"rockstar"/"family" language, unpaid work, a seniority or years-of-experience bar that's far above the role title, signs of unrealistic expectations). Flags are observations about the job ad's quality and are COMPLETELY SEPARATE from the match score — they must never change the score. If nothing stands out, return an empty flags array.`;
 
 const PROFILE_SYSTEM_PROMPT = `You are extracting a structured candidate profile from a resume (and optional portfolio notes) so it can be compared against job postings later. Be faithful to the resume; do not invent experience, skills, or credentials that aren't present.`;
 
@@ -93,6 +94,18 @@ const MATCH_SCHEMA = {
           suggestion: { type: "STRING" },
         },
         required: ["requirement", "severity", "suggestion"],
+      },
+    },
+    flags: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          type: { type: "STRING", enum: ["green", "red"] },
+          label: { type: "STRING" },
+          detail: { type: "STRING" },
+        },
+        required: ["type", "label", "detail"],
       },
     },
   },

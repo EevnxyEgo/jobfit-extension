@@ -120,3 +120,14 @@ h3 {
 .list li { display: flex; flex-direction: column; gap: 2px; }
 .list strong { font-size: 13px; }
 .list span { font-size: 12px; }
+
+/* Posting flags — separate from the match score. */
+.flags li.flag {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+}
+.flag-dot { font-size: 11px; line-height: 1.4; flex-shrink: 0; }
+.flag > span:last-child { display: flex; flex-direction: column; gap: 2px; }
+.flag-green .flag-dot { color: var(--accent); }
+.flag-red .flag-dot { color: var(--warn); }
